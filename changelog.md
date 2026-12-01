@@ -14,6 +14,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
   `deploymentName`) turns on worker versioning: each instance stays on the version that started it during a
   rollout, and instances whose history replays on the new version's code move to it.
 
+### Deprecated
+
+- The `IN_MEMORY` mode: use `EMBEDDED`. `IN_MEMORY` keeps working and still loses workflows on restart; when the
+  integration imports `ballerina/workflow.runtime`, it runs on that engine with a throwaway database.
+
 - A chat turn sent with `DurableAgent.sendData` from inside a span now records in that request's trace: the
   turn's model calls and tool activities sit under the caller's span, so each request's trace shows the agent
   work it caused. The run itself, its waits, and turns sent outside any span stay in the instance's own trace.

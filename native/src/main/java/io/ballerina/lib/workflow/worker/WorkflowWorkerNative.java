@@ -619,7 +619,8 @@ public final class WorkflowWorkerNative {
             WorkflowServiceStubsOptions stubsOptions = stubsBuilder.build();
             serviceStubs = WorkflowServiceStubs.newServiceStubs(stubsOptions);
 
-            finishWorkerSetup(ns, maxConcurrentWorkflows, maxConcurrentActivities, defaultRetryPolicy, null);
+            finishWorkerSetup(ns, maxConcurrentWorkflows, maxConcurrentActivities,
+                    parseRetryPolicy(defaultRetryPolicy), null);
 
             LOGGER.debug("Singleton worker initialized successfully");
             return null;
@@ -634,7 +635,7 @@ public final class WorkflowWorkerNative {
 
     // The client and worker on top of connected service stubs; shared by the server and embedded modes.
     private static void finishWorkerSetup(String ns, long maxConcurrentWorkflows, long maxConcurrentActivities,
-                                          BMap<BString, Object> defaultRetryPolicy,
+                                          io.temporal.common.RetryOptions defaultRetry,
                                           io.temporal.worker.WorkerDeploymentOptions deployment) {
         // Create a DataConverter with a custom FailureConverter that replaces
         // "JavaSDK" source with "BallerinaSDK" in failure protos
@@ -672,7 +673,7 @@ public final class WorkflowWorkerNative {
         initWorkflowKindSearchAttribute(ns);
 
         // Parse and store global default activity retry policy
-        defaultActivityRetryOptions = parseRetryPolicy(defaultRetryPolicy);
+        defaultActivityRetryOptions = defaultRetry;
         LOGGER.debug("Default activity retry policy: maxAttempts={}",
                      defaultActivityRetryOptions.getMaximumAttempts());
 
@@ -709,25 +710,22 @@ public final class WorkflowWorkerNative {
             LOGGER.debug("Singleton worker already initialized");
             return null;
         }
+        if (!engineAvailable()) {
+            LOGGER.warn("Mode EMBEDDED needs the engine of ballerina/workflow.runtime, which this integration does not "
+                    + "import; workflows run in memory instead and are LOST on restart. Add "
+                    + "`import ballerina/workflow.runtime as _;` to keep them.");
+            return startTestServer();
+        }
         try {
-            String ns = namespace.getValue();
-            serverNamespace = ns;
-            taskQueue = workerTaskQueue.getValue();
-            serverUrl = "embedded";
             java.util.Map<String, String> config = new java.util.HashMap<>();
-            config.put("namespace", ns);
             for (String key : new String[]{"database", "path", "url", "user", "password"}) {
                 config.put(key, database.getStringValue(StringUtils.fromString(key)).getValue());
             }
             config.put("poolSize", String.valueOf(database.getIntValue(StringUtils.fromString("poolSize"))));
-            io.grpc.ManagedChannel channel = embeddedChannel(config);
-            serviceStubs = WorkflowServiceStubs.newServiceStubs(WorkflowServiceStubsOptions.newBuilder()
-                    .setChannel(channel)
-                    .build());
-            embeddedMode = true;
             io.temporal.worker.WorkerDeploymentOptions deployment = null;
+            String queue = workerTaskQueue.getValue();
             if (!buildId.getValue().isEmpty()) {
-                String name = deploymentName.getValue().isEmpty() ? taskQueue : deploymentName.getValue();
+                String name = deploymentName.getValue().isEmpty() ? queue : deploymentName.getValue();
                 deployment = io.temporal.worker.WorkerDeploymentOptions.newBuilder()
                         .setUseVersioning(true)
                         .setVersion(new io.temporal.common.WorkerDeploymentVersion(name, buildId.getValue()))
@@ -735,7 +733,8 @@ public final class WorkflowWorkerNative {
                         .build();
                 workflowVersioning = io.temporal.common.VersioningBehavior.PINNED;
             }
-            finishWorkerSetup(ns, maxConcurrentWorkflows, maxConcurrentActivities, defaultRetryPolicy, deployment);
+            connectEngine(config, namespace.getValue(), queue, maxConcurrentWorkflows, maxConcurrentActivities,
+                    parseRetryPolicy(defaultRetryPolicy), deployment);
             LOGGER.debug("Embedded workflow worker initialized");
             return null;
         } catch (Exception e) {
@@ -744,6 +743,32 @@ public final class WorkflowWorkerNative {
             LOGGER.error("Failed to initialize the embedded workflow worker: {}", e.getMessage(), e);
             return ErrorCreator.createError(StringUtils.fromString(
                     "Failed to initialize the embedded workflow engine: " + e.getMessage()));
+        }
+    }
+
+    // The worker on the engine of ballerina/workflow.runtime, reached over an in-process channel.
+    private static void connectEngine(java.util.Map<String, String> config, String ns, String queue,
+                                      long maxConcurrentWorkflows, long maxConcurrentActivities,
+                                      io.temporal.common.RetryOptions defaultRetry,
+                                      io.temporal.worker.WorkerDeploymentOptions deployment) {
+        serverNamespace = ns;
+        taskQueue = queue;
+        serverUrl = "embedded";
+        config.put("namespace", ns);
+        io.grpc.ManagedChannel channel = embeddedChannel(config);
+        serviceStubs = WorkflowServiceStubs.newServiceStubs(WorkflowServiceStubsOptions.newBuilder()
+                .setChannel(channel)
+                .build());
+        embeddedMode = true;
+        finishWorkerSetup(ns, maxConcurrentWorkflows, maxConcurrentActivities, defaultRetry, deployment);
+    }
+
+    private static boolean engineAvailable() {
+        try {
+            Class.forName(EMBEDDED_ENGINES);
+            return true;
+        } catch (ClassNotFoundException e) {
+            return false;
         }
     }
 
@@ -778,10 +803,12 @@ public final class WorkflowWorkerNative {
             return null;
         } catch (Exception e) {
             // The replayer reports non-determinism inside a query failure's message; keep the part that says why.
-            String message = String.valueOf(e.getMessage());
-            int cause = message.indexOf("NonDeterministicException");
-            if (cause >= 0) {
-                return message.substring(cause);
+            for (Throwable t = e; t != null; t = t.getCause() == t ? null : t.getCause()) {
+                String message = String.valueOf(t.getMessage());
+                int cause = message.indexOf("NonDeterministicException");
+                if (cause >= 0) {
+                    return message.substring(cause);
+                }
             }
             Throwable root = e;
             while (root.getCause() != null && root.getCause() != root) {
@@ -821,7 +848,35 @@ public final class WorkflowWorkerNative {
             LOGGER.debug("Singleton worker already initialized");
             return null;
         }
+        LOGGER.info("Mode IN_MEMORY is deprecated; use EMBEDDED. Workflows still run in memory and are lost on "
+                + "restart.");
+        if (engineAvailable()) {
+            // The same fixed settings as the test server below, on the engine with a throwaway database.
+            try {
+                java.util.Map<String, String> config = new java.util.HashMap<>();
+                config.put("ephemeral", "true");
+                connectEngine(config, "default", "BALLERINA_WORKFLOW_TASK_QUEUE", 100, 100, IN_MEMORY_RETRY, null);
+                return null;
+            } catch (Exception e) {
+                initialized.set(false);
+                embeddedMode = false;
+                LOGGER.error("Failed to initialize the in-memory workflow engine: {}", e.getMessage(), e);
+                return ErrorCreator.createError(StringUtils.fromString(
+                        "Failed to initialize the in-memory workflow engine: " + e.getMessage()));
+            }
+        }
+        return startTestServer();
+    }
 
+    // Default activity retry of the in-memory mode: one attempt.
+    private static final io.temporal.common.RetryOptions IN_MEMORY_RETRY = io.temporal.common.RetryOptions.newBuilder()
+            .setInitialInterval(java.time.Duration.ofSeconds(1))
+            .setBackoffCoefficient(2.0)
+            .setMaximumAttempts(1)
+            .build();
+
+    // Temporal's in-process test server: nothing is persisted. Used when the engine is not on the classpath.
+    private static Object startTestServer() {
         try {
             inMemoryMode = true;
             taskQueue = "BALLERINA_WORKFLOW_TASK_QUEUE";
@@ -866,13 +921,7 @@ public final class WorkflowWorkerNative {
                                                        .build();
             singletonWorker = testEnvironment.newWorker(taskQueue, workerOptions);
 
-            // Set default activity retry options for in-memory mode (matches Ballerina defaults)
-            defaultActivityRetryOptions = io.temporal.common.RetryOptions.newBuilder()
-                                                                         .setInitialInterval(
-                                                                                 java.time.Duration.ofSeconds(1))
-                                                                         .setBackoffCoefficient(2.0)
-                                                                         .setMaximumAttempts(1)
-                                                                         .build();
+            defaultActivityRetryOptions = IN_MEMORY_RETRY;
 
             // Register dynamic workflow and activity adapters
             singletonWorker.registerWorkflowImplementationTypes(BallerinaWorkflowAdapter.class);

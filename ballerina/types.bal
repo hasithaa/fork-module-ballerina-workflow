@@ -19,9 +19,10 @@
 # + LOCAL - Local development server (e.g., `temporal server start-dev`)
 # + CLOUD - Managed cloud deployment (requires authentication)
 # + SELF_HOSTED - Self-hosted server (authentication is optional)
-# + IN_MEMORY - Lightweight in-memory engine (no persistence, no external server)
+# + IN_MEMORY - Deprecated: use `EMBEDDED`. Workflows run in memory and are lost on restart (on the engine of
+#   `ballerina/workflow.runtime` with a throwaway database when it is imported)
 # + EMBEDDED - Durable engine inside the integration, on a database its pods share
-#   (needs `import ballerina/workflow.runtime as _;`)
+#   (needs `import ballerina/workflow.runtime as _;`; without it, workflows run in memory)
 public enum Mode {
     LOCAL,
     CLOUD,

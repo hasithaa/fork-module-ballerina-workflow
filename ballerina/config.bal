@@ -21,12 +21,12 @@
 # - `CLOUD` — Managed cloud deployment. Requires `url`, `namespace`, and authentication
 #   (`authApiKey` or mTLS certificate/key pair).
 # - `SELF_HOSTED` — Self-hosted server. Requires `url`; authentication is optional.
-# - `IN_MEMORY` — Lightweight in-memory engine with no external server. Workflows are
-#   not persisted and will be lost on restart. All other connection/scheduler
-#   fields are ignored in this mode.
+# - `IN_MEMORY` — Deprecated; use `EMBEDDED`. Workflows run in memory with no external server
+#   and are lost on restart. All other connection/scheduler fields are ignored in this mode.
 # - `EMBEDDED` — Durable engine that runs inside the integration, with no workflow server: the
-#   integration's pods share the database set in `embedded`. Needs
-#   `import ballerina/workflow.runtime as _;`. Connection and authentication fields are ignored.
+#   integration's pods share the database set in `embedded` (a `workflow.db` SQLite file by
+#   default). Needs `import ballerina/workflow.runtime as _;`; without it, workflows run in memory
+#   and are lost on restart. Connection and authentication fields are ignored.
 configurable Mode mode = LOCAL;
 
 # Database of the embedded engine. Used in EMBEDDED mode only.

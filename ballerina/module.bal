@@ -47,7 +47,8 @@ function initModule() = @java:Method {
 # all workflow executions in this runtime.
 #
 # Performs mode-based validation:
-# - IN_MEMORY: No server connection needed; all other config fields are ignored.
+# - IN_MEMORY: Deprecated alias of an in-memory EMBEDDED run; all other config fields are ignored.
+# - EMBEDDED: The engine of ballerina/workflow.runtime in this process, on the configured database.
 # - LOCAL: Connects to a local dev server; auth fields are ignored.
 # - CLOUD: Requires url, namespace, and authentication (apiKey or mTLS).
 # - SELF_HOSTED: Requires url; authentication is optional.
