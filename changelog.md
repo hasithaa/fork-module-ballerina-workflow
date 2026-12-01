@@ -8,6 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ### Added
 
+- An `EMBEDDED` mode: with `import ballerina/workflow.runtime as _;` the integration runs its workflows on an
+  engine inside its own process, on a database its pods share (`[ballerina.workflow.embedded]`: Postgres for
+  several pods, SQLite for one), with no workflow server to deploy. Setting `buildId` (and optionally
+  `deploymentName`) turns on worker versioning: each instance stays on the version that started it during a
+  rollout, and instances whose history replays on the new version's code move to it.
+
 - A chat turn sent with `DurableAgent.sendData` from inside a span now records in that request's trace: the
   turn's model calls and tool activities sit under the caller's span, so each request's trace shows the agent
   work it caused. The run itself, its waits, and turns sent outside any span stay in the instance's own trace.

@@ -619,50 +619,7 @@ public final class WorkflowWorkerNative {
             WorkflowServiceStubsOptions stubsOptions = stubsBuilder.build();
             serviceStubs = WorkflowServiceStubs.newServiceStubs(stubsOptions);
 
-            // Create a DataConverter with a custom FailureConverter that replaces
-            // "JavaSDK" source with "BallerinaSDK" in failure protos
-            DataConverter dataConverter =
-                    DefaultDataConverter.newDefaultInstance()
-                            .withFailureConverter(new BallerinaFailureConverter());
-
-            // Create workflow client
-            io.temporal.client.WorkflowClientOptions clientOptions =
-                    io.temporal.client.WorkflowClientOptions.newBuilder()
-                                                            .setNamespace(ns)
-                                                            .setDataConverter(dataConverter)
-                                                            .setContextPropagators(
-                                                                    List.of(new TraceContextPropagator()))
-                                                            .build();
-            workflowClient = WorkflowClient.newInstance(serviceStubs, clientOptions);
-
-            // Create worker factory
-            workerFactory = WorkerFactory.newInstance(workflowClient);
-
-            // Create worker with options
-            WorkerOptions workerOptions = WorkerOptions.newBuilder()
-                                                       .setMaxConcurrentWorkflowTaskExecutionSize(
-                                                               (int) maxConcurrentWorkflows)
-                                                       .setMaxConcurrentActivityExecutionSize(
-                                                               (int) maxConcurrentActivities)
-                                                       .build();
-
-            singletonWorker = workerFactory.newWorker(taskQueue, workerOptions);
-
-            // WorkflowKind only tags instances for Temporal's own UI and CLI; listings match kinds on the memo.
-            initWorkflowKindSearchAttribute(ns);
-
-            // Parse and store global default activity retry policy
-            defaultActivityRetryOptions = parseRetryPolicy(defaultRetryPolicy);
-            LOGGER.debug("Default activity retry policy: maxAttempts={}",
-                         defaultActivityRetryOptions.getMaximumAttempts());
-
-            // Register dynamic workflow and activity adapters eagerly.
-            // This must happen before workerFactory.start() is called.
-            // The adapters route all workflow/activity invocations through PROCESS_REGISTRY
-            // and ACTIVITY_REGISTRY, so processes can be registered at any time.
-            singletonWorker.registerWorkflowImplementationTypes(BallerinaWorkflowAdapter.class);
-            singletonWorker.registerActivitiesImplementations(new BallerinaActivityAdapter());
-            LOGGER.debug("Registered dynamic workflow and activity adapters");
+            finishWorkerSetup(ns, maxConcurrentWorkflows, maxConcurrentActivities, defaultRetryPolicy, null);
 
             LOGGER.debug("Singleton worker initialized successfully");
             return null;
@@ -672,6 +629,177 @@ public final class WorkflowWorkerNative {
             LOGGER.error("Failed to initialize singleton worker: {}", e.getMessage(), e);
             return ErrorCreator.createError(
                     StringUtils.fromString("Failed to initialize workflow worker: " + e.getMessage()));
+        }
+    }
+
+    // The client and worker on top of connected service stubs; shared by the server and embedded modes.
+    private static void finishWorkerSetup(String ns, long maxConcurrentWorkflows, long maxConcurrentActivities,
+                                          BMap<BString, Object> defaultRetryPolicy,
+                                          io.temporal.worker.WorkerDeploymentOptions deployment) {
+        // Create a DataConverter with a custom FailureConverter that replaces
+        // "JavaSDK" source with "BallerinaSDK" in failure protos
+        DataConverter dataConverter =
+                DefaultDataConverter.newDefaultInstance()
+                        .withFailureConverter(new BallerinaFailureConverter());
+
+        // Create workflow client
+        io.temporal.client.WorkflowClientOptions clientOptions =
+                io.temporal.client.WorkflowClientOptions.newBuilder()
+                                                        .setNamespace(ns)
+                                                        .setDataConverter(dataConverter)
+                                                        .setContextPropagators(
+                                                                List.of(new TraceContextPropagator()))
+                                                        .build();
+        workflowClient = WorkflowClient.newInstance(serviceStubs, clientOptions);
+
+        // Create worker factory
+        workerFactory = WorkerFactory.newInstance(workflowClient);
+
+        // Create worker with options
+        WorkerOptions.Builder workerOptionsBuilder = WorkerOptions.newBuilder()
+                                                   .setMaxConcurrentWorkflowTaskExecutionSize(
+                                                           (int) maxConcurrentWorkflows)
+                                                   .setMaxConcurrentActivityExecutionSize(
+                                                           (int) maxConcurrentActivities);
+        if (deployment != null) {
+            workerOptionsBuilder.setDeploymentOptions(deployment);
+        }
+        WorkerOptions workerOptions = workerOptionsBuilder.build();
+
+        singletonWorker = workerFactory.newWorker(taskQueue, workerOptions);
+
+        // WorkflowKind only tags instances for Temporal's own UI and CLI; listings match kinds on the memo.
+        initWorkflowKindSearchAttribute(ns);
+
+        // Parse and store global default activity retry policy
+        defaultActivityRetryOptions = parseRetryPolicy(defaultRetryPolicy);
+        LOGGER.debug("Default activity retry policy: maxAttempts={}",
+                     defaultActivityRetryOptions.getMaximumAttempts());
+
+        // Register dynamic workflow and activity adapters eagerly.
+        // This must happen before workerFactory.start() is called.
+        // The adapters route all workflow/activity invocations through PROCESS_REGISTRY
+        // and ACTIVITY_REGISTRY, so processes can be registered at any time.
+        singletonWorker.registerWorkflowImplementationTypes(BallerinaWorkflowAdapter.class);
+        singletonWorker.registerActivitiesImplementations(new BallerinaActivityAdapter());
+        LOGGER.debug("Registered dynamic workflow and activity adapters");
+    }
+
+    // Class of ballerina/workflow.runtime's engine entry point; present when the integration imports that package.
+    private static final String EMBEDDED_ENGINES = "io.ballerina.lib.workflow.engine.embedded.EmbeddedEngines";
+    private static volatile boolean embeddedMode = false;
+    // How a versioned worker's runs behave across versions; reported by the dynamic workflow adapter.
+    private static volatile io.temporal.common.VersioningBehavior workflowVersioning =
+            io.temporal.common.VersioningBehavior.UNSPECIFIED;
+
+    /**
+     * Initialize the worker on the embedded engine of ballerina/workflow.runtime: the engine runs in this process on
+     * the configured database, and the SDK reaches it over an in-process channel.
+     *
+     * @return null on success, error on failure
+     */
+    public static Object initEmbeddedWorker(Environment env, BString namespace, BString workerTaskQueue,
+                                            long maxConcurrentWorkflows, long maxConcurrentActivities,
+                                            BMap<BString, Object> defaultRetryPolicy, BMap<BString, Object> database,
+                                            BString deploymentName, BString buildId) {
+        captureRuntime(env);
+        suppressTemporalLogs();
+        io.ballerina.lib.workflow.runtime.nativeimpl.VisibilityCompat.reset();
+        if (!initialized.compareAndSet(false, true)) {
+            LOGGER.debug("Singleton worker already initialized");
+            return null;
+        }
+        try {
+            String ns = namespace.getValue();
+            serverNamespace = ns;
+            taskQueue = workerTaskQueue.getValue();
+            serverUrl = "embedded";
+            java.util.Map<String, String> config = new java.util.HashMap<>();
+            config.put("namespace", ns);
+            for (String key : new String[]{"database", "path", "url", "user", "password"}) {
+                config.put(key, database.getStringValue(StringUtils.fromString(key)).getValue());
+            }
+            config.put("poolSize", String.valueOf(database.getIntValue(StringUtils.fromString("poolSize"))));
+            io.grpc.ManagedChannel channel = embeddedChannel(config);
+            serviceStubs = WorkflowServiceStubs.newServiceStubs(WorkflowServiceStubsOptions.newBuilder()
+                    .setChannel(channel)
+                    .build());
+            embeddedMode = true;
+            io.temporal.worker.WorkerDeploymentOptions deployment = null;
+            if (!buildId.getValue().isEmpty()) {
+                String name = deploymentName.getValue().isEmpty() ? taskQueue : deploymentName.getValue();
+                deployment = io.temporal.worker.WorkerDeploymentOptions.newBuilder()
+                        .setUseVersioning(true)
+                        .setVersion(new io.temporal.common.WorkerDeploymentVersion(name, buildId.getValue()))
+                        .setDefaultVersioningBehavior(io.temporal.common.VersioningBehavior.PINNED)
+                        .build();
+                workflowVersioning = io.temporal.common.VersioningBehavior.PINNED;
+            }
+            finishWorkerSetup(ns, maxConcurrentWorkflows, maxConcurrentActivities, defaultRetryPolicy, deployment);
+            LOGGER.debug("Embedded workflow worker initialized");
+            return null;
+        } catch (Exception e) {
+            initialized.set(false);
+            embeddedMode = false;
+            LOGGER.error("Failed to initialize the embedded workflow worker: {}", e.getMessage(), e);
+            return ErrorCreator.createError(StringUtils.fromString(
+                    "Failed to initialize the embedded workflow engine: " + e.getMessage()));
+        }
+    }
+
+    // Looked up by name so this module has no build dependency on the engine.
+    private static io.grpc.ManagedChannel embeddedChannel(java.util.Map<String, String> config) {
+        Class<?> engines;
+        try {
+            engines = Class.forName(EMBEDDED_ENGINES);
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("EMBEDDED mode needs the engine: add "
+                    + "`import ballerina/workflow.runtime as _;` to the integration", e);
+        }
+        java.util.function.BiFunction<String, io.temporal.api.history.v1.History, String> replayCheck =
+                WorkflowWorkerNative::replaysOnThisCode;
+        try {
+            return (io.grpc.ManagedChannel) engines.getMethod("channel", java.util.Map.class,
+                    java.util.function.BiFunction.class).invoke(null, config, replayCheck);
+        } catch (java.lang.reflect.InvocationTargetException e) {
+            throw e.getCause() instanceof RuntimeException cause ? cause
+                    : new IllegalStateException(e.getCause().getMessage(), e.getCause());
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException("the workflow engine of ballerina/workflow.runtime does not match this "
+                    + "module: " + e.getMessage(), e);
+        }
+    }
+
+    // The safe upgrade's check: whether a run's history replays on the workflows registered in this process.
+    private static String replaysOnThisCode(String workflowType, io.temporal.api.history.v1.History history) {
+        try {
+            io.temporal.testing.WorkflowReplayer.replayWorkflowExecution(
+                    new io.temporal.common.WorkflowExecutionHistory(history), BallerinaWorkflowAdapter.class);
+            return null;
+        } catch (Exception e) {
+            // The replayer reports non-determinism inside a query failure's message; keep the part that says why.
+            String message = String.valueOf(e.getMessage());
+            int cause = message.indexOf("NonDeterministicException");
+            if (cause >= 0) {
+                return message.substring(cause);
+            }
+            Throwable root = e;
+            while (root.getCause() != null && root.getCause() != root) {
+                root = root.getCause();
+            }
+            return root.getClass().getSimpleName() + ": " + root.getMessage();
+        }
+    }
+
+    private static void stopEmbeddedEngine() {
+        if (!embeddedMode) {
+            return;
+        }
+        embeddedMode = false;
+        try {
+            Class.forName(EMBEDDED_ENGINES).getMethod("stop").invoke(null);
+        } catch (Exception e) {
+            LOGGER.warn("Failed to stop the embedded workflow engine: {}", e.getMessage());
         }
     }
 
@@ -1117,6 +1245,7 @@ public final class WorkflowWorkerNative {
                 if (serviceStubs != null) {
                     serviceStubs.shutdown();
                 }
+                stopEmbeddedEngine();
             }
 
             started.set(false);
@@ -1160,6 +1289,7 @@ public final class WorkflowWorkerNative {
                 if (serviceStubs != null) {
                     serviceStubs.shutdown();
                 }
+                stopEmbeddedEngine();
             }
 
             started.set(false);
@@ -2040,6 +2170,13 @@ public final class WorkflowWorkerNative {
      * workflow implementations.
      */
     public static class BallerinaWorkflowAdapter implements DynamicWorkflow {
+
+        // The SDK ignores the worker's default behavior for dynamic workflows, so the adapter must report it:
+        // without this, a versioned worker's runs never pin and move to every new version unchecked.
+        @Override
+        public io.temporal.common.VersioningBehavior getVersioningBehavior() {
+            return workflowVersioning;
+        }
 
         // Workflow logger for deterministic logging
         private static final Logger LOGGER = Workflow.getLogger(BallerinaWorkflowAdapter.class);

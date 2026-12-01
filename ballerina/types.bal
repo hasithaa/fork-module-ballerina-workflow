@@ -20,12 +20,33 @@
 # + CLOUD - Managed cloud deployment (requires authentication)
 # + SELF_HOSTED - Self-hosted server (authentication is optional)
 # + IN_MEMORY - Lightweight in-memory engine (no persistence, no external server)
+# + EMBEDDED - Durable engine inside the integration, on a database its pods share
+#   (needs `import ballerina/workflow.runtime as _;`)
 public enum Mode {
     LOCAL,
     CLOUD,
     SELF_HOSTED,
-    IN_MEMORY
+    IN_MEMORY,
+    EMBEDDED
 }
+
+# Database of the embedded engine (EMBEDDED mode). Postgres lets several pods of the integration share it;
+# SQLite serves one pod.
+#
+# + database - `sqlite` or `postgres`
+# + path - SQLite database file
+# + url - Postgres JDBC URL, for example `jdbc:postgresql://db:5432/workflow`
+# + user - Postgres user
+# + password - Postgres password
+# + poolSize - Postgres connection pool size per pod
+public type EmbeddedConfig record {|
+    string database = "sqlite";
+    string path = "workflow.db";
+    string url = "";
+    string user = "";
+    string password = "";
+    int poolSize = 16;
+|};
 
 # Internal retry policy used to pass module-level defaults to the native layer.
 # + initialIntervalInSeconds - Initial delay before the first retry attempt in seconds

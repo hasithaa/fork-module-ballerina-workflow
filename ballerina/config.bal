@@ -24,7 +24,22 @@
 # - `IN_MEMORY` — Lightweight in-memory engine with no external server. Workflows are
 #   not persisted and will be lost on restart. All other connection/scheduler
 #   fields are ignored in this mode.
+# - `EMBEDDED` — Durable engine that runs inside the integration, with no workflow server: the
+#   integration's pods share the database set in `embedded`. Needs
+#   `import ballerina/workflow.runtime as _;`. Connection and authentication fields are ignored.
 configurable Mode mode = LOCAL;
+
+# Database of the embedded engine. Used in EMBEDDED mode only.
+configurable EmbeddedConfig embedded = {};
+
+# Worker deployment (usually the integration's name) for worker versioning. Defaults to the task
+# queue. Used in EMBEDDED mode, and only when `buildId` is set.
+configurable string deploymentName = "";
+
+# Version of this integration's workflow code, for example its release version. When set, each
+# workflow instance stays on the version that started it while a newer version rolls out, and
+# instances whose history replays on the newer code move to it. Used in EMBEDDED mode.
+configurable string buildId = "";
 
 # Server URL for the workflow runtime.
 # For LOCAL mode, defaults to "localhost:7233".

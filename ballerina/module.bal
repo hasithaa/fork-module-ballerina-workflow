@@ -64,6 +64,25 @@ isolated function initWorkflowRuntime() returns error? {
             programStarted = true;
             return;
         }
+        if currentMode == EMBEDDED {
+            // No server URL or credentials: the engine runs in this process on the configured database.
+            [int, int, ActivityRetryPolicy] [embeddedWorkflows, embeddedActivities, embeddedRetryPolicy] =
+                    check schedulerSettings();
+            EmbeddedConfig db = embedded;
+            if db.database != "sqlite" && db.database != "postgres" {
+                return error("'embedded.database' must be \"sqlite\" or \"postgres\", got \"" + db.database + "\"");
+            }
+            if db.database == "postgres" && db.url == "" {
+                return error("'embedded.url' is required when 'embedded.database' is \"postgres\"");
+            }
+            if db.poolSize <= 0 {
+                return error("'embedded.poolSize' must be a positive integer, got " + db.poolSize.toString());
+            }
+            check initEmbeddedProgramNative(namespace, taskQueue, embeddedWorkflows, embeddedActivities,
+                    embeddedRetryPolicy, db.cloneReadOnly(), deploymentName, buildId);
+            programStarted = true;
+            return;
+        }
 
         // Validate url for CLOUD and SELF_HOSTED (must be explicitly provided)
         string currentUrl = url;
@@ -88,58 +107,8 @@ isolated function initWorkflowRuntime() returns error? {
             return error("Both 'authMtlsCert' and 'authMtlsKey' must be provided together");
         }
 
-        // Validate scheduler fields
-        int concurrentWorkflows = maxConcurrentWorkflows;
-        int concurrentActivities = maxConcurrentActivities;
-        if concurrentWorkflows <= 0 {
-            return error("'maxConcurrentWorkflows' must be a positive integer, got "
-                    + concurrentWorkflows.toString());
-        }
-        if concurrentWorkflows > 2147483647 {
-            return error("'maxConcurrentWorkflows' must not exceed 2147483647 (Integer.MAX_VALUE), got "
-                    + concurrentWorkflows.toString());
-        }
-        if concurrentActivities <= 0 {
-            return error("'maxConcurrentActivities' must be a positive integer, got "
-                    + concurrentActivities.toString());
-        }
-        if concurrentActivities > 2147483647 {
-            return error("'maxConcurrentActivities' must not exceed 2147483647 (Integer.MAX_VALUE), got "
-                    + concurrentActivities.toString());
-        }
-
-        // Validate default retry policy fields
-        int retryInitialInterval = activityRetryInitialInterval;
-        decimal retryBackoff = activityRetryBackoffCoefficient;
-        int retryMaxInterval = activityRetryMaximumInterval;
-        int retryMaxAttempts = activityRetryMaximumAttempts;
-        if retryInitialInterval <= 0 {
-            return error("'activityRetryInitialInterval' must be a positive integer, got "
-                    + retryInitialInterval.toString());
-        }
-        if retryBackoff < 1.0d {
-            return error("'activityRetryBackoffCoefficient' must be >= 1.0, got "
-                    + retryBackoff.toString());
-        }
-        if retryMaxInterval < 0 {
-            return error("'activityRetryMaximumInterval' must be a non-negative integer, got "
-                    + retryMaxInterval.toString());
-        }
-        if retryMaxAttempts < 0 {
-            return error("'activityRetryMaximumAttempts' must be a non-negative integer, got "
-                    + retryMaxAttempts.toString());
-        }
-
-        // Build the ActivityRetryPolicy record for the native layer.
-        // maximumIntervalInSeconds is only set when retryMaxInterval > 0 (0 means no cap).
-        ActivityRetryPolicy defaultRetryPolicy = {
-            initialIntervalInSeconds: retryInitialInterval,
-            backoffCoefficient: retryBackoff,
-            maximumAttempts: retryMaxAttempts
-        };
-        if retryMaxInterval > 0 {
-            defaultRetryPolicy.maximumIntervalInSeconds = retryMaxInterval;
-        }
+        [int, int, ActivityRetryPolicy] [concurrentWorkflows, concurrentActivities, defaultRetryPolicy] =
+                check schedulerSettings();
 
         // For LOCAL mode, ignore auth fields; coalesce nil → "" for native layer
         string effectiveApiKey = currentMode == LOCAL ? "" : (currentApiKey ?: "");
@@ -154,6 +123,90 @@ isolated function initWorkflowRuntime() returns error? {
         programStarted = true;
     }
 }
+
+# Validates the scheduler and default retry settings shared by the server and embedded modes.
+#
+# + return - The workflow and activity concurrency and the default activity retry policy, or an error
+isolated function schedulerSettings() returns [int, int, ActivityRetryPolicy]|error {
+    // Validate scheduler fields
+    int concurrentWorkflows = maxConcurrentWorkflows;
+    int concurrentActivities = maxConcurrentActivities;
+    if concurrentWorkflows <= 0 {
+        return error("'maxConcurrentWorkflows' must be a positive integer, got "
+            + concurrentWorkflows.toString());
+    }
+    if concurrentWorkflows > 2147483647 {
+        return error("'maxConcurrentWorkflows' must not exceed 2147483647 (Integer.MAX_VALUE), got "
+            + concurrentWorkflows.toString());
+    }
+    if concurrentActivities <= 0 {
+        return error("'maxConcurrentActivities' must be a positive integer, got "
+            + concurrentActivities.toString());
+    }
+    if concurrentActivities > 2147483647 {
+        return error("'maxConcurrentActivities' must not exceed 2147483647 (Integer.MAX_VALUE), got "
+            + concurrentActivities.toString());
+    }
+
+    // Validate default retry policy fields
+    int retryInitialInterval = activityRetryInitialInterval;
+    decimal retryBackoff = activityRetryBackoffCoefficient;
+    int retryMaxInterval = activityRetryMaximumInterval;
+    int retryMaxAttempts = activityRetryMaximumAttempts;
+    if retryInitialInterval <= 0 {
+        return error("'activityRetryInitialInterval' must be a positive integer, got "
+            + retryInitialInterval.toString());
+    }
+    if retryBackoff < 1.0d {
+        return error("'activityRetryBackoffCoefficient' must be >= 1.0, got "
+            + retryBackoff.toString());
+    }
+    if retryMaxInterval < 0 {
+        return error("'activityRetryMaximumInterval' must be a non-negative integer, got "
+            + retryMaxInterval.toString());
+    }
+    if retryMaxAttempts < 0 {
+        return error("'activityRetryMaximumAttempts' must be a non-negative integer, got "
+            + retryMaxAttempts.toString());
+    }
+
+    // Build the ActivityRetryPolicy record for the native layer.
+    // maximumIntervalInSeconds is only set when retryMaxInterval > 0 (0 means no cap).
+    ActivityRetryPolicy defaultRetryPolicy = {
+        initialIntervalInSeconds: retryInitialInterval,
+        backoffCoefficient: retryBackoff,
+        maximumAttempts: retryMaxAttempts
+    };
+    if retryMaxInterval > 0 {
+        defaultRetryPolicy.maximumIntervalInSeconds = retryMaxInterval;
+    }
+    return [concurrentWorkflows, concurrentActivities, defaultRetryPolicy];
+}
+
+# Initializes the workflow program on the embedded engine of `ballerina/workflow.runtime`.
+#
+# + namespace - The workflow namespace
+# + taskQueue - The task queue name
+# + maxConcurrentWorkflows - Maximum concurrent workflow executions
+# + maxConcurrentActivities - Maximum concurrent activity executions
+# + defaultRetryPolicy - Default activity retry policy
+# + database - The embedded engine's database
+# + deploymentName - Worker deployment for versioning (empty for the task queue)
+# + buildId - Version of the workflow code (empty to run unversioned)
+# + return - An error if initialization fails, otherwise nil
+isolated function initEmbeddedProgramNative(
+        string namespace,
+        string taskQueue,
+        int maxConcurrentWorkflows,
+        int maxConcurrentActivities,
+        ActivityRetryPolicy defaultRetryPolicy,
+        readonly & EmbeddedConfig database,
+        string deploymentName,
+        string buildId
+) returns error? = @java:Method {
+    'class: "io.ballerina.lib.workflow.worker.WorkflowWorkerNative",
+    name: "initEmbeddedWorker"
+} external;
 
 # Native function to initialize the singleton program.
 #
