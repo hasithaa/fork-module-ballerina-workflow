@@ -40,6 +40,7 @@ public enum Mode {
 # + user - Postgres user
 # + password - Postgres password
 # + poolSize - Postgres connection pool size per pod
+# + retentionDays - days a completed, failed or cancelled instance is kept before it is deleted; `0` keeps it forever
 public type EmbeddedConfig record {|
     string database = "sqlite";
     string path = "workflow.db";
@@ -47,6 +48,7 @@ public type EmbeddedConfig record {|
     string user = "";
     string password = "";
     int poolSize = 16;
+    int retentionDays = 30;
 |};
 
 # Internal retry policy used to pass module-level defaults to the native layer.

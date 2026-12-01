@@ -79,6 +79,9 @@ isolated function initWorkflowRuntime() returns error? {
             if db.poolSize <= 0 {
                 return error("'embedded.poolSize' must be a positive integer, got " + db.poolSize.toString());
             }
+            if db.retentionDays < 0 {
+                return error("'embedded.retentionDays' must be zero or positive, got " + db.retentionDays.toString());
+            }
             check initEmbeddedProgramNative(namespace, taskQueue, embeddedWorkflows, embeddedActivities,
                     embeddedRetryPolicy, db.cloneReadOnly(), deploymentName, buildId);
             programStarted = true;

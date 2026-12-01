@@ -722,6 +722,8 @@ public final class WorkflowWorkerNative {
                 config.put(key, database.getStringValue(StringUtils.fromString(key)).getValue());
             }
             config.put("poolSize", String.valueOf(database.getIntValue(StringUtils.fromString("poolSize"))));
+            config.put("retentionDays",
+                    String.valueOf(database.getIntValue(StringUtils.fromString("retentionDays"))));
             io.temporal.worker.WorkerDeploymentOptions deployment = null;
             String queue = workerTaskQueue.getValue();
             if (!buildId.getValue().isEmpty()) {
