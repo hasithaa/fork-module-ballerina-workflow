@@ -784,6 +784,8 @@ public final class ManagementNative {
             TreeMap<String, List<String>> byTaskName = new TreeMap<>();
             // Track childId → taskName so terminal events can remove the right entry
             HashMap<String, String> childIdToTaskName = new HashMap<>();
+            // Initiated event id -> child id, for tasks whose workflow has not started yet.
+            HashMap<Long, String> notStarted = new HashMap<>();
             ByteString nextPageToken = ByteString.EMPTY;
 
             do {
@@ -809,7 +811,15 @@ public final class ManagementNative {
                             String taskName = decodeMemoString(dc, attrs.getMemo().getFieldsMap(),
                                     TaskKeys.TASK_NAME, childId);
                             childIdToTaskName.put(childId, taskName);
-                            byTaskName.computeIfAbsent(taskName, k -> new ArrayList<>()).add(childId);
+                            notStarted.put(event.getEventId(), childId);
+                        }
+                    } else if (event.getEventType() == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED) {
+                        // Listed once the task's workflow exists, so its id can be read and acted on at once.
+                        String childId = notStarted.remove(
+                                event.getChildWorkflowExecutionStartedEventAttributes().getInitiatedEventId());
+                        if (childId != null) {
+                            byTaskName.computeIfAbsent(childIdToTaskName.get(childId), k -> new ArrayList<>())
+                                    .add(childId);
                         }
                     } else {
                         // Remove child workflows that have reached a terminal state
@@ -1295,6 +1305,8 @@ public final class ManagementNative {
 
             TreeMap<String, List<String>> byTaskName = new TreeMap<>();
             HashMap<String, String> childIdToTaskName = new HashMap<>();
+            // Initiated event id -> child id, for tasks whose workflow has not started yet.
+            HashMap<Long, String> notStarted = new HashMap<>();
             ByteString nextPageToken = ByteString.EMPTY;
 
             do {
@@ -1319,7 +1331,15 @@ public final class ManagementNative {
                             String taskName = decodeMemoString(dc, attrs.getMemo().getFieldsMap(),
                                     TaskKeys.TASK_NAME, childId);
                             childIdToTaskName.put(childId, taskName);
-                            byTaskName.computeIfAbsent(taskName, k -> new ArrayList<>()).add(childId);
+                            notStarted.put(event.getEventId(), childId);
+                        }
+                    } else if (event.getEventType() == EventType.EVENT_TYPE_CHILD_WORKFLOW_EXECUTION_STARTED) {
+                        // Listed once the task's workflow exists, so its id can be read and acted on at once.
+                        String childId = notStarted.remove(
+                                event.getChildWorkflowExecutionStartedEventAttributes().getInitiatedEventId());
+                        if (childId != null) {
+                            byTaskName.computeIfAbsent(childIdToTaskName.get(childId), k -> new ArrayList<>())
+                                    .add(childId);
                         }
                     } else {
                         String completedChildId = getTerminalChildWorkflowId(event);
