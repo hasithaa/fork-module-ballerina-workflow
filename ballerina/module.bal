@@ -70,11 +70,13 @@ isolated function initWorkflowRuntime() returns error? {
             [int, int, ActivityRetryPolicy] [embeddedWorkflows, embeddedActivities, embeddedRetryPolicy] =
                     check schedulerSettings();
             EmbeddedConfig db = embedded;
-            if db.database != "sqlite" && db.database != "postgres" {
-                return error("'embedded.database' must be \"sqlite\" or \"postgres\", got \"" + db.database + "\"");
+            if db.database != "sqlite" && db.database != "postgres" && db.database != "mysql"
+                    && db.database != "oracle" && db.database != "mssql" {
+                return error("'embedded.database' must be \"sqlite\", \"postgres\", \"mysql\", \"oracle\" or "
+                        + "\"mssql\", got \"" + db.database + "\"");
             }
-            if db.database == "postgres" && db.url == "" {
-                return error("'embedded.url' is required when 'embedded.database' is \"postgres\"");
+            if db.database != "sqlite" && db.url == "" {
+                return error("'embedded.url' is required when 'embedded.database' is \"" + db.database + "\"");
             }
             if db.poolSize <= 0 {
                 return error("'embedded.poolSize' must be a positive integer, got " + db.poolSize.toString());

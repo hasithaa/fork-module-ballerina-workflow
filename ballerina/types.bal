@@ -31,15 +31,18 @@ public enum Mode {
     EMBEDDED
 }
 
-# Database of the embedded engine (EMBEDDED mode). Postgres lets several pods of the integration share it;
-# SQLite serves one pod.
+# Database of the embedded engine (EMBEDDED mode). Postgres, MySQL (8.0.17+), Oracle (19c+) and SQL Server (2019+)
+# let several pods of the integration share it; SQLite serves one pod. Every database but SQLite needs its driver
+# package imported, for example `import ballerinax/postgresql.driver as _;` (or `mysql.driver`, `oracledb.driver`,
+# `mssql.driver`).
 #
-# + database - `sqlite` or `postgres`
+# + database - `sqlite`, `postgres`, `mysql`, `oracle` or `mssql`
 # + path - SQLite database file
-# + url - Postgres JDBC URL, for example `jdbc:postgresql://db:5432/workflow`
-# + user - Postgres user
-# + password - Postgres password
-# + poolSize - Postgres connection pool size per pod
+# + url - JDBC URL, for example `jdbc:postgresql://db:5432/workflow`, `jdbc:mysql://db:3306/workflow` or
+#         `jdbc:oracle:thin:@db:1521/FREEPDB1` or `jdbc:sqlserver://db:1433;databaseName=workflow`
+# + user - Database user
+# + password - Database password
+# + poolSize - Connection pool size per pod
 # + retentionDays - days a completed, failed or cancelled instance is kept before it is deleted; `0` keeps it forever
 public type EmbeddedConfig record {|
     string database = "sqlite";
