@@ -51,6 +51,8 @@ configurable string url = "localhost:7233";
 # Workflow namespace.
 # For LOCAL and SELF_HOSTED modes, defaults to "default".
 # For CLOUD mode, use your cloud namespace (e.g., "<namespace>.<account>").
+# For EMBEDDED mode, "default" means the integration's own namespace (`<org>.<package>`); the database refuses
+# a namespace another integration already owns.
 # Ignored in IN_MEMORY mode.
 configurable string namespace = "default";
 

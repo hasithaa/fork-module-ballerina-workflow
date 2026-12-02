@@ -359,6 +359,7 @@ public final class WorkflowWorkerNative {
     private static volatile WorkerFactory workerFactory;
     private static volatile Worker singletonWorker;
     private static volatile String taskQueue;
+    private static final String DEFAULT_NAMESPACE = "default";
     private static volatile String serverUrl;
     private static volatile String serverNamespace;
     private static volatile TestWorkflowEnvironment testEnvironment;
@@ -735,9 +736,18 @@ public final class WorkflowWorkerNative {
                         .build();
                 workflowVersioning = io.temporal.common.VersioningBehavior.PINNED;
             }
-            connectEngine(config, namespace.getValue(), queue, maxConcurrentWorkflows, maxConcurrentActivities,
+            String owner = integrationName(env);
+            String ns = namespace.getValue();
+            if (owner != null) {
+                config.put("owner", owner);
+                // Each integration gets its own namespace, so two integrations on one database never share work.
+                if (DEFAULT_NAMESPACE.equals(ns)) {
+                    ns = owner.replace('/', '.');
+                }
+            }
+            connectEngine(config, ns, queue, maxConcurrentWorkflows, maxConcurrentActivities,
                     parseRetryPolicy(defaultRetryPolicy), deployment);
-            LOGGER.debug("Embedded workflow worker initialized");
+            LOGGER.debug("Embedded workflow worker initialized in namespace {}", ns);
             return null;
         } catch (Exception e) {
             initialized.set(false);
@@ -763,6 +773,15 @@ public final class WorkflowWorkerNative {
                 .build());
         embeddedMode = true;
         finishWorkerSetup(ns, maxConcurrentWorkflows, maxConcurrentActivities, defaultRetry, deployment);
+    }
+
+    // The integration's package (org/name), the same for every version of it; null if the runtime does not say.
+    private static String integrationName(Environment env) {
+        if (env.getRuntime() instanceof io.ballerina.runtime.internal.BalRuntime runtime
+                && runtime.rootModule != null) {
+            return runtime.rootModule.getOrg() + "/" + runtime.rootModule.getName();
+        }
+        return null;
     }
 
     private static boolean engineAvailable() {

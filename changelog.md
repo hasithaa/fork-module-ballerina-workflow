@@ -11,7 +11,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - An `EMBEDDED` mode: with `import ballerina/workflow.runtime as _;` the integration runs its workflows on an
   engine inside its own process, on a database its pods share (`[ballerina.workflow.embedded]`: Postgres for
   several pods, SQLite for one), with no workflow server to deploy. Closed instances are deleted after
-  `retentionDays` (default 30, `0` keeps them). Setting `buildId` (and optionally
+  `retentionDays` (default 30, `0` keeps them). Each integration gets its own namespace (`<org>.<package>`
+  unless `namespace` is set), and the database refuses a namespace another integration owns, so two integrations
+  can share one database without taking each other's work. Setting `buildId` (and optionally
   `deploymentName`) turns on worker versioning: each instance stays on the version that started it during a
   rollout, and instances whose history replays on the new version's code move to it.
 
